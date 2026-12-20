@@ -24,18 +24,18 @@
 }
 
 :root {
-  --bg-canvas: #121417;
-  --bg-surface: #1e2228;
-  --bg-elevated: #2a2e34;
-  --border-steel: #3a3f45;
+  --bg-canvas: #0a0b0d;
+  --bg-surface: #20252c;
+  --bg-elevated: #2e343c;
+  --border-steel: #4a5058;
   --border-input: #6b7280;
   --primary: #ff5a1f;
   --primary-hover: #ff7a45;
   --primary-pressed: #e04810;
   --accent: #ffb020;
   --on-primary: #121417;
-  --text-primary: #e6e8eb;
-  --text-secondary: #a0a6ae;
+  --text-primary: #f4f6f8;
+  --text-secondary: #b8bec6;
   --success: #22c55e;
   --font-heading: 'Oswald', sans-serif;
   --font-body: 'Roboto Condensed', sans-serif;
@@ -62,7 +62,7 @@ html {
 body {
   margin: 0;
   background-color: var(--bg-canvas);
-  background-image: repeating-conic-gradient(#171a1f 0% 25%, #121417 0% 50%);
+  background-image: repeating-conic-gradient(#0f1114 0% 25%, #0a0b0d 0% 50%);
   background-size: 24px 24px;
   background-attachment: fixed;
   color: var(--text-primary);
