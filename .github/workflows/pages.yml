@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '13 6,18 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -52,19 +54,18 @@ jobs:
           if [ "$missing" -ne 0 ]; then exit 1; fi
           echo "Every page and every local reference exists"
 
-  deploy:
-    name: deploy
+  build:
+    name: build
     needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
     defaults:
       run:
         shell: bash
@@ -80,11 +81,86 @@ jobs:
           cp index.html 404.html _site/
           cp -r assets _site/
 
+      - name: Stage the data copy
+        run: |
+          if [ -n "$SUPABASE_PUBLISHABLE_KEY" ]; then echo "::add-mask::$SUPABASE_PUBLISHABLE_KEY"; fi
+          tables="championships drivers stages race_results stage_entries"
+          work="$RUNNER_TEMP/snapshot"
+          published_url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/dados/snapshot.json"
+          mkdir -p "$work" _site/dados
+
+          read_tables() {
+            if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+              echo "The Supabase repository variables are not set"
+              return 1
+            fi
+            for table in $tables; do
+              status=$(curl --silent --show-error --max-time 30 --retry 3 --retry-delay 5 \
+                --header "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+                --header "Accept: application/json" \
+                --output "$work/$table.json" --write-out '%{http_code}' \
+                "$SUPABASE_URL/rest/v1/$table?select=*") || { echo "$table: the request failed"; return 1; }
+              if [ "$status" != "200" ]; then
+                echo "$table: HTTP $status"
+                return 1
+              fi
+              if ! jq --exit-status 'type == "array"' "$work/$table.json" > /dev/null 2>&1; then
+                echo "$table: the response is not a JSON array"
+                return 1
+              fi
+              echo "$table: HTTP $status, $(jq length "$work/$table.json") rows"
+            done
+          }
+
+          write_snapshot() {
+            jq --null-input --compact-output \
+              --arg generatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --slurpfile championships "$work/championships.json" \
+              --slurpfile drivers "$work/drivers.json" \
+              --slurpfile stages "$work/stages.json" \
+              --slurpfile race_results "$work/race_results.json" \
+              --slurpfile stage_entries "$work/stage_entries.json" \
+              '{generatedAt: $generatedAt, championships: $championships[0], drivers: $drivers[0], stages: $stages[0], race_results: $race_results[0], stage_entries: $stage_entries[0]}' \
+              > _site/dados/snapshot.json
+          }
+
+          keep_published_copy() {
+            curl --silent --show-error --fail --max-time 30 --retry 3 --retry-delay 5 \
+              --output "$work/published.json" "$published_url" || return 1
+            jq --exit-status '(.generatedAt | type == "string") and ([.championships, .drivers, .stages, .race_results, .stage_entries] | all(type == "array"))' \
+              "$work/published.json" > /dev/null 2>&1 || return 1
+            cp "$work/published.json" _site/dados/snapshot.json
+          }
+
+          if read_tables; then
+            write_snapshot
+            echo "Published a fresh copy"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            echo "::warning::The read failed, keeping the copy that is already published"
+            keep_published_copy || { echo "::error::No valid copy is published to keep"; exit 1; }
+          else
+            echo "::error::The read failed, nothing will be published"
+            exit 1
+          fi
+
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
         with:
           path: _site
 
+  deploy:
+    name: deploy
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
