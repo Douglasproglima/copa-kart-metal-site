@@ -1,0 +1,90 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: The pages and every local file they reference exist
+        run: |
+          missing=0
+          for page in index.html 404.html; do
+            if [ ! -f "$page" ]; then echo "Missing page: $page"; missing=1; fi
+          done
+          html_refs=$(grep -ohE '(src|href)="[^"]*"' ./*.html | sed -E 's/^(src|href)="//; s/"$//')
+          css_refs=$(grep -ohE "url\(['\"]?[^'\")]+" assets/*.css | sed -E "s/^url\(['\"]?/assets\//")
+          for ref in $html_refs $css_refs; do
+            case "$ref" in
+              http://* | https://* | mailto:* | tel:* | data:* | '#'*) continue ;;
+            esac
+            path="${ref%%[?#]*}"
+            path="${path#/copa-kart-metal-site/}"
+            path="${path#./}"
+            path="${path#/}"
+            if [ -z "$path" ]; then path=index.html; fi
+            if [ "${path%/}" != "$path" ]; then path="${path}index.html"; fi
+            if [ ! -f "$path" ]; then echo "Missing file for reference: $ref"; missing=1; fi
+          done
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          echo "Every page and every local reference exists"
+
+  deploy:
+    name: deploy
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Stage only the published files
+        run: |
+          mkdir _site
+          cp index.html 404.html _site/
+          cp -r assets _site/
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
